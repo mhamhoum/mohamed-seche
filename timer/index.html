@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Timer">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>Workout Timer</title>
+<style>
+:root{
+  --bg:#0b1220; --card:#151f33; --card2:#1d2a44; --text:#f2f5fa; --muted:#8a97b1;
+  --work:#16a34a; --rest:#2563eb; --warmup:#d97706; --setbreak:#7c3aed; --cooldown:#0d9488; --done:#1f2937;
+  --accent:#2ecc71; --danger:#ef4444;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Rounded","Helvetica Neue",sans-serif;
+  overscroll-behavior:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+.app{display:flex;flex-direction:column;height:100%;padding-top:env(safe-area-inset-top)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px 0}
+header h1{font-size:20px;margin:0;font-weight:700}
+.icon-btn{width:44px;height:44px;border-radius:12px;background:var(--card);font-size:20px}
+main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px 24px}
+.tabs{display:flex;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#0e1627;border-top:1px solid #1c2842}
+.tab{flex:1;padding:10px 4px;border-radius:12px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+.tab span{font-size:20px}
+.tab.on{color:var(--text);background:var(--card2)}
+.view{display:none}.view.on{display:block}
+
+/* presets */
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin:0 -16px;padding-left:16px;padding-right:16px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:9px 14px;border-radius:999px;background:var(--card);font-size:14px;white-space:nowrap;border:1.5px solid transparent}
+.chip.on{border-color:var(--accent);background:#14301f}
+.row-actions{display:flex;gap:8px;margin:8px 0 12px}
+.small-btn{padding:9px 14px;border-radius:10px;background:var(--card);font-size:14px;color:var(--muted)}
+.small-btn.danger{color:var(--danger)}
+
+/* steppers */
+.field{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:14px;padding:8px 8px 8px 16px;margin-bottom:8px}
+.field label{font-size:16px}
+.field small{display:block;color:var(--muted);font-size:12px}
+.stepper{display:flex;align-items:center;gap:4px}
+.stepper button{width:48px;height:48px;border-radius:12px;background:var(--card2);font-size:26px;line-height:1}
+.stepper button:active{background:#2a3b5e}
+.stepper output{min-width:76px;text-align:center;font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.summary{text-align:center;color:var(--muted);margin:14px 0}
+.summary b{color:var(--text)}
+.go{display:block;width:100%;padding:18px;border-radius:16px;background:var(--accent);color:#06210f;font-size:20px;font-weight:800}
+.go:active{filter:brightness(.9)}
+
+/* simple timers */
+.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0 20px}
+.quick button{padding:22px 0;border-radius:16px;background:var(--card);font-size:22px;font-weight:700}
+.quick button:active{background:var(--card2)}
+h2{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:18px 0 8px}
+.sw-time{font-size:min(22vw,100px);font-weight:800;text-align:center;font-variant-numeric:tabular-nums;margin:24px 0 18px;letter-spacing:-.02em}
+.sw-time small{font-size:.45em;opacity:.7}
+.sw-btns{display:flex;gap:12px}
+.sw-btns button{flex:1;padding:18px;border-radius:16px;font-size:18px;font-weight:700;background:var(--card2)}
+.sw-btns .main{background:var(--accent);color:#06210f}
+.sw-btns .main.stop{background:var(--danger);color:#fff}
+.laps{margin-top:16px}
+.lap{display:flex;justify-content:space-between;padding:10px 4px;border-bottom:1px solid #1c2842;font-variant-numeric:tabular-nums}
+.lap span:first-child{color:var(--muted)}
+
+/* run screen */
+#run{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:space-between;
+  padding:calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 20px);
+  background:var(--done);transition:background .25s}
+#run.on{display:flex}
+#run[data-phase=work]{background:var(--work)}
+#run[data-phase=rest]{background:var(--rest)}
+#run[data-phase=warmup]{background:var(--warmup)}
+#run[data-phase=setbreak]{background:var(--setbreak)}
+#run[data-phase=cooldown]{background:var(--cooldown)}
+#run.flash{animation:flash .35s}
+@keyframes flash{0%{filter:brightness(1.8)}100%{filter:brightness(1)}}
+.run-top{text-align:center;width:100%}
+.run-phase{font-size:clamp(28px,9vw,48px);font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+.run-sub{font-size:20px;opacity:.9;margin-top:4px;font-weight:600}
+.run-time{font-size:min(38vw,230px);font-weight:900;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.03em}
+.run-next{font-size:18px;opacity:.9;text-align:center;min-height:24px}
+.bar{width:100%;height:8px;background:rgba(0,0,0,.25);border-radius:4px;overflow:hidden;margin:10px 0 4px}
+.bar i{display:block;height:100%;width:0;background:rgba(255,255,255,.85)}
+.run-total{font-size:14px;opacity:.85;display:flex;justify-content:space-between;width:100%}
+.run-btns{display:flex;gap:12px;width:100%;align-items:center}
+.run-btns button{height:64px;border-radius:18px;background:rgba(0,0,0,.28);font-size:26px;flex:1}
+.run-btns .pp{flex:2;background:#fff;color:#111;font-size:22px;font-weight:800}
+.run-btns .stop{background:rgba(0,0,0,.45)}
+.run-bottom{width:100%}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Intervals</h1>
+    <button class="icon-btn" id="soundBtn" aria-label="Toggle sound">🔊</button>
+  </header>
+
+  <main>
+    <!-- INTERVALS -->
+    <section class="view on" id="v-intervals">
+      <div class="chips" id="chips"></div>
+      <div class="row-actions">
+        <button class="small-btn" id="savePreset">＋ Save as preset</button>
+        <button class="small-btn danger" id="delPreset" hidden>Delete</button>
+      </div>
+      <div id="fields"></div>
+      <div class="summary" id="summary"></div>
+      <button class="go" id="startInt">Start</button>
+    </section>
+
+    <!-- TIMER -->
+    <section class="view" id="v-timer">
+      <h2>Rest between sets</h2>
+      <div class="quick" id="quick"></div>
+      <h2>Custom countdown</h2>
+      <div id="customField"></div>
+      <button class="go" id="startCustom" style="margin-top:12px">Start</button>
+    </section>
+
+    <!-- STOPWATCH -->
+    <section class="view" id="v-stopwatch">
+      <div class="sw-time" id="swTime">0:00<small>.0</small></div>
+      <div class="sw-btns">
+        <button id="swLap">Lap</button>
+        <button class="main" id="swMain">Start</button>
+      </div>
+      <div class="laps" id="laps"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button class="tab on" data-v="intervals"><span>🔁</span>Intervals</button>
+    <button class="tab" data-v="timer"><span>⏳</span>Timer</button>
+    <button class="tab" data-v="stopwatch"><span>⏱️</span>Stopwatch</button>
+  </nav>
+</div>
+
+<!-- RUN OVERLAY -->
+<div id="run" data-phase="done">
+  <div class="run-top">
+    <div class="run-phase" id="rPhase">Ready</div>
+    <div class="run-sub" id="rSub"></div>
+  </div>
+  <div class="run-time" id="rTime">0:00</div>
+  <div class="run-bottom">
+    <div class="run-next" id="rNext"></div>
+    <div class="bar"><i id="rBar"></i></div>
+    <div class="run-total"><span id="rElapsed"></span><span id="rLeft"></span></div>
+    <div class="run-btns" style="margin-top:14px">
+      <button id="rPrev" aria-label="Previous">⏮</button>
+      <button class="pp" id="rPause">Pause</button>
+      <button id="rNextBtn" aria-label="Skip">⏭</button>
+      <button class="stop" id="rStop" aria-label="Stop">✕</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const fmt = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60), r = s%60; return m + ':' + String(r).padStart(2,'0'); };
+const fmtLong = s => { s = Math.round(s); const h = Math.floor(s/3600); return h ? h+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0') : fmt(s); };
+
+/* ---------- audio ---------- */
+let actx = null, silentEl = null, soundOn = store.get('sound', true);
+function silentWav(){
+  // 1s of silence; playing it as media makes iOS ignore the ringer switch for Web Audio
+  const n = 8000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c,i) => v.setUint8(o+i, c.charCodeAt(0)));
+  w(0,'RIFF'); v.setUint32(4,36+n,true); w(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true);
+  v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true);
+  v.setUint16(34,8,true); w(36,'data'); v.setUint32(40,n,true);
+  new Uint8Array(buf, 44).fill(128);
+  return URL.createObjectURL(new Blob([buf], {type:'audio/wav'}));
+}
+function unlockAudio(){
+  try{
+    if(!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if(actx.state === 'suspended') actx.resume();
+    if(!silentEl){ silentEl = new Audio(silentWav()); silentEl.loop = true; }
+    silentEl.play().catch(()=>{});
+  }catch(e){}
+}
+function stopSilent(){ if(silentEl) silentEl.pause(); }
+function beep(freq, dur, when=0, type='sine', vol=0.6){
+  if(!soundOn || !actx) return;
+  const t = actx.currentTime + when, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.05);
+}
+const sfx = {
+  tick(){ beep(880, .12) },
+  work(){ beep(1320, .5, 0, 'square', .35) },
+  rest(){ beep(660, .35, 0, 'sine', .7) },
+  other(){ beep(740, .35) },
+  done(){ [0,.25,.5].forEach(d => beep(1046, .2, d, 'square', .35)); beep(1568, .7, .8, 'square', .35); }
+};
+function setSoundIcon(){ $('#soundBtn').textContent = soundOn ? '🔊' : '🔇'; }
+$('#soundBtn').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); setSoundIcon(); if(soundOn){ unlockAudio(); sfx.tick(); } };
+setSoundIcon();
+
+/* ---------- wake lock ---------- */
+let wl = null, wantWake = false;
+async function wake(){ wantWake = true; try{ if('wakeLock' in navigator && !wl){ wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => wl = null); } }catch(e){} }
+function unwake(){ wantWake = false; if(wl){ wl.release().catch(()=>{}); wl = null; } }
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && wantWake) wake(); });
+
+/* ---------- tabs ---------- */
+const titles = {intervals:'Intervals', timer:'Timer', stopwatch:'Stopwatch'};
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t === b));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + b.dataset.v));
+  $('#title').textContent = titles[b.dataset.v];
+});
+
+/* ---------- stepper ---------- */
+function stepper(container, {label, sub, get, set, min, max, step, format}){
+  const wrap = document.createElement('div'); wrap.className = 'field';
+  wrap.innerHTML = `<div><label>${label}</label>${sub ? `<small>${sub}</small>` : ''}</div>
+    <div class="stepper"><button type="button" aria-label="less">−</button><output></output><button type="button" aria-label="more">+</button></div>`;
+  const out = wrap.querySelector('output'), [minus, plus] = wrap.querySelectorAll('button');
+  const stepOf = (v, dir) => typeof step === 'function' ? step(dir > 0 ? v : v - 1) : step;
+  const render = () => out.textContent = format ? format(get()) : get();
+  const bump = dir => { const v = get(); let n = v + dir * stepOf(v, dir); n = Math.min(max, Math.max(min, n)); if(n !== v){ set(n); render(); } };
+  [[minus,-1],[plus,1]].forEach(([btn, dir]) => {
+    let t1, t2;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); };
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); bump(dir); t1 = setTimeout(() => t2 = setInterval(() => bump(dir), 90), 400); });
+    ['pointerup','pointerleave','pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
+  });
+  render(); container.appendChild(wrap); wrap.render = render; return wrap;
+}
+const timeStep = v => v < 120 ? 5 : 15;
+
+/* ---------- intervals config + presets ---------- */
+const DEFAULT = {warmup:10, work:30, rest:15, rounds:8, sets:1, setBreak:60, cooldown:0};
+const BUILTIN = [
+  {name:'Tabata',   cfg:{warmup:10, work:20,  rest:10, rounds:8,  sets:1, setBreak:60, cooldown:0}},
+  {name:'HIIT 40/20', cfg:{warmup:10, work:40, rest:20, rounds:10, sets:1, setBreak:60, cooldown:0}},
+  {name:'Circuit',  cfg:{warmup:10, work:45,  rest:15, rounds:6,  sets:3, setBreak:90, cooldown:0}},
+  {name:'EMOM 10',  cfg:{warmup:10, work:60,  rest:0,  rounds:10, sets:1, setBreak:0,  cooldown:0}},
+  {name:'Boxing',   cfg:{warmup:10, work:180, rest:60, rounds:12, sets:1, setBreak:0,  cooldown:0}},
+  {name:'Stretch',  cfg:{warmup:5,  work:30,  rest:5,  rounds:10, sets:1, setBreak:0,  cooldown:0}},
+];
+let cfg = Object.assign({}, BUILTIN[0].cfg, store.get('cfg', {}));
+let userPresets = store.get('presets', []);
+let selected = store.get('selected', 'Tabata');
+
+const FIELDS = [
+  {k:'warmup',  label:'Warm-up',   sub:'Get-ready time before round 1', min:0, max:600, step:timeStep, format:fmt},
+  {k:'work',    label:'Work',      min:5, max:900, step:timeStep, format:fmt},
+  {k:'rest',    label:'Rest',      sub:'Between rounds', min:0, max:600, step:timeStep, format:fmt},
+  {k:'rounds',  label:'Rounds',    sub:'Per set', min:1, max:99, step:1},
+  {k:'sets',    label:'Sets',      min:1, max:20, step:1},
+  {k:'setBreak',label:'Set break', sub:'Between sets', min:0, max:600, step:timeStep, format:fmt},
+  {k:'cooldown',label:'Cool-down', min:0, max:600, step:timeStep, format:fmt},
+];
+const fieldEls = {};
+FIELDS.forEach(f => {
+  fieldEls[f.k] = stepper($('#fields'), {...f, get:() => cfg[f.k], set:v => { cfg[f.k] = v; changed(); }});
+});
+
+function allPresets(){ return [...BUILTIN, ...userPresets.map(p => ({...p, user:true}))]; }
+function renderChips(){
+  const box = $('#chips'); box.innerHTML = '';
+  allPresets().forEach(p => {
+    const b = document.createElement('button'); b.className = 'chip' + (p.name === selected ? ' on' : ''); b.textContent = p.name;
+    b.onclick = () => { cfg = Object.assign({}, DEFAULT, p.cfg); selected = p.name; store.set('selected', selected); store.set('cfg', cfg); refresh(); };
+    box.appendChild(b);
+  });
+  const cur = allPresets().find(p => p.name === selected);
+  $('#delPreset').hidden = !(cur && cur.user);
+}
+function summary(){
+  const t = totalOf(buildPhases(cfg));
+  $('#summary').innerHTML = `Total time <b>${fmtLong(t)}</b> · ${cfg.sets} set${cfg.sets>1?'s':''} × ${cfg.rounds} round${cfg.rounds>1?'s':''}`;
+}
+function changed(){ selected = ''; store.set('selected', ''); store.set('cfg', cfg); renderChips(); summary(); }
+function refresh(){ Object.values(fieldEls).forEach(w => w.render()); renderChips(); summary(); }
+
+$('#savePreset').onclick = () => {
+  const name = (prompt('Name this preset:') || '').trim().slice(0, 24);
+  if(!name) return;
+  if(BUILTIN.some(p => p.name === name)){ alert('That name is used by a built-in preset.'); return; }
+  userPresets = userPresets.filter(p => p.name !== name);
+  userPresets.push({name, cfg:{...cfg}}); store.set('presets', userPresets);
+  selected = name; store.set('selected', selected); renderChips();
+};
+$('#delPreset').onclick = () => {
+  if(!confirm(`Delete preset "${selected}"?`)) return;
+  userPresets = userPresets.filter(p => p.name !== selected);
+  store.set('presets', userPresets); selected = ''; store.set('selected', ''); renderChips();
+};
+
+/* ---------- phases ---------- */
+function buildPhases(c){
+  const p = [];
+  if(c.warmup > 0) p.push({t:'warmup', d:c.warmup});
+  for(let s = 1; s <= c.sets; s++){
+    for(let r = 1; r <= c.rounds; r++){
+      p.push({t:'work', d:c.work, r, s});
+      if(r < c.rounds && c.rest > 0) p.push({t:'rest', d:c.rest, r, s});
+    }
+    if(s < c.sets && c.setBreak > 0) p.push({t:'setbreak', d:c.setBreak, s});
+  }
+  if(c.cooldown > 0) p.push({t:'cooldown', d:c.cooldown});
+  return p;
+}
+const totalOf = ph => ph.reduce((a, p) => a + p.d, 0);
+const LABEL = {warmup:'Get ready', work:'Work', rest:'Rest', setbreak:'Set break', cooldown:'Cool down'};
+
+/* ---------- run engine ---------- */
+const run = {ph:[], cum:[], total:0, startedAt:0, pausedEl:null, idx:-1, lastKey:'', lastSec:-1, timer:null, cfg:null};
+const R = {el:$('#run'), phase:$('#rPhase'), sub:$('#rSub'), time:$('#rTime'), next:$('#rNext'), bar:$('#rBar'),
+  elapsed:$('#rElapsed'), left:$('#rLeft'), pause:$('#rPause')};
+
+function startRun(phases, opts={}){
+  if(!phases.length) return;
+  unlockAudio(); wake();
+  run.ph = phases; run.cfg = opts.cfg || null; run.cum = []; let acc = 0;
+  phases.forEach(p => { acc += p.d * 1000; run.cum.push(acc); });
+  run.total = acc; run.startedAt = performance.now(); run.pausedEl = null; run.idx = -1; run.lastKey = ''; run.lastSec = -1;
+  R.el.classList.add('on'); R.pause.textContent = 'Pause';
+  clearInterval(run.timer); run.timer = setInterval(tick, 100); tick();
+}
+function elapsed(){ return run.pausedEl !== null ? run.pausedEl : performance.now() - run.startedAt; }
+function seek(ms){
+  ms = Math.max(0, ms);
+  if(run.pausedEl !== null) run.pausedEl = ms; else run.startedAt = performance.now() - ms;
+  tick();
+}
+function phaseStart(i){ return i === 0 ? 0 : run.cum[i-1]; }
+
+function tick(){
+  const el = elapsed();
+  if(el >= run.total){ finishRun(); return; }
+  let i = run.cum.findIndex(c => el < c);
+  const p = run.ph[i], end = run.cum[i], remMs = end - el, rem = Math.ceil(remMs / 1000);
+
+  if(i !== run.idx){
+    run.idx = i; run.lastKey = '';
+    R.el.dataset.phase = p.t;
+    R.phase.textContent = LABEL[p.t];
+    const single = run.cfg && run.cfg.rounds === 1 && run.cfg.sets === 1;
+    R.sub.textContent = single ? '' : p.t === 'work' || p.t === 'rest' ? `Round ${p.r}/${run.cfg ? run.cfg.rounds : p.r}${run.cfg && run.cfg.sets > 1 ? ` · Set ${p.s}/${run.cfg.sets}` : ''}`
+      : p.t === 'setbreak' ? `Set ${p.s} of ${run.cfg.sets} done` : '';
+    const nx = run.ph[i+1];
+    R.next.textContent = nx ? `Next: ${LABEL[nx.t]} · ${fmt(nx.d)}` : 'Last one!';
+    (sfx[p.t] || sfx.other)();
+    R.el.classList.remove('flash'); void R.el.offsetWidth; R.el.classList.add('flash');
+  }
+  if(rem !== run.lastSec){ run.lastSec = rem; R.time.textContent = fmt(rem); }
+  if(rem <= 3 && rem >= 1 && rem < p.d){
+    const key = i + ':' + rem;
+    if(key !== run.lastKey){ run.lastKey = key; sfx.tick(); }
+  }
+  R.bar.style.width = (el / run.total * 100) + '%';
+  R.elapsed.textContent = fmtLong(el / 1000) + ' elapsed';
+  R.left.textContent = fmtLong(Math.ceil((run.total - el) / 1000)) + ' left';
+}
+function finishRun(){
+  clearInterval(run.timer); stopSilentLater();
+  R.el.dataset.phase = 'done'; R.phase.textContent = 'Done 💪'; R.sub.textContent = `${fmtLong(run.total/1000)} total`;
+  R.time.textContent = '✓'; R.next.textContent = ''; R.bar.style.width = '100%'; R.left.textContent = '';
+  R.pause.textContent = 'Close'; run.pausedEl = run.total; run.idx = -2;
+  sfx.done(); unwake();
+}
+function stopSilentLater(){ setTimeout(stopSilent, 2500); }
+function closeRun(){
+  clearInterval(run.timer); R.el.classList.remove('on'); unwake(); stopSilent(); run.idx = -1;
+}
+R.pause.onclick = () => {
+  if(run.idx === -2){ closeRun(); return; }
+  if(run.pausedEl === null){ run.pausedEl = performance.now() - run.startedAt; R.pause.textContent = 'Resume'; }
+  else { run.startedAt = performance.now() - run.pausedEl; run.pausedEl = null; R.pause.textContent = 'Pause'; unlockAudio(); }
+};
+$('#rStop').onclick = () => { if(run.idx === -2 || confirm('Stop this workout?')) closeRun(); };
+$('#rNextBtn').onclick = () => { if(run.idx >= 0) seek(run.cum[run.idx] + 1); };
+$('#rPrev').onclick = () => {
+  if(run.idx < 0) return;
+  const start = phaseStart(run.idx);
+  seek(elapsed() - start > 2000 || run.idx === 0 ? start : phaseStart(run.idx - 1));
+};
+
+$('#startInt').onclick = () => { store.set('cfg', cfg); startRun(buildPhases(cfg), {cfg:{...cfg}}); };
+
+/* ---------- simple countdown ---------- */
+let customSec = store.get('custom', 60);
+[30,45,60,90,120,180].forEach(s => {
+  const b = document.createElement('button'); b.textContent = fmt(s);
+  b.onclick = () => startRun([{t:'rest', d:s, r:1, s:1}], {cfg:{rounds:1, sets:1}});
+  $('#quick').appendChild(b);
+});
+stepper($('#customField'), {label:'Duration', get:() => customSec, set:v => { customSec = v; store.set('custom', v); }, min:5, max:3600, step:timeStep, format:fmt});
+$('#startCustom').onclick = () => startRun([{t:'rest', d:customSec, r:1, s:1}], {cfg:{rounds:1, sets:1}});
+
+/* ---------- stopwatch ---------- */
+const sw = {running:false, base:0, startedAt:0, laps:[], raf:0};
+const swEl = () => sw.running ? sw.base + performance.now() - sw.startedAt : sw.base;
+function swRender(){
+  const ms = swEl(), s = Math.floor(ms/1000), t = Math.floor(ms % 1000 / 100);
+  $('#swTime').innerHTML = `${fmtLong(s)}<small>.${t}</small>`;
+  if(sw.running) sw.raf = requestAnimationFrame(swRender);
+}
+function lapsRender(){
+  $('#laps').innerHTML = sw.laps.map((l, i) => `<div class="lap"><span>Lap ${i+1}</span><span>${lapFmt(l.split)}</span><span>${lapFmt(l.total)}</span></div>`).reverse().join('');
+}
+const lapFmt = ms => fmtLong(Math.floor(ms/1000)) + '.' + Math.floor(ms%1000/100);
+function swButtons(){
+  const m = $('#swMain'); m.textContent = sw.running ? 'Stop' : (sw.base ? 'Resume' : 'Start'); m.classList.toggle('stop', sw.running);
+  $('#swLap').textContent = sw.running ? 'Lap' : 'Reset';
+  $('#swLap').disabled = !sw.running && !sw.base;
+  $('#swLap').style.opacity = $('#swLap').disabled ? .4 : 1;
+}
+$('#swMain').onclick = () => {
+  if(sw.running){ sw.base = swEl(); sw.running = false; cancelAnimationFrame(sw.raf); unwake(); swRender(); }
+  else { sw.startedAt = performance.now(); sw.running = true; wake(); swRender(); }
+  swButtons();
+};
+$('#swLap').onclick = () => {
+  if(sw.running){ const t = swEl(), last = sw.laps.length ? sw.laps[sw.laps.length-1].total : 0; sw.laps.push({total:t, split:t - last}); lapsRender(); }
+  else { sw.base = 0; sw.laps = []; swRender(); lapsRender(); swButtons(); }
+};
+swButtons();
+
+/* ---------- init ---------- */
+refresh();
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
