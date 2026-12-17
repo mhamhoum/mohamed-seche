@@ -28,6 +28,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-
 header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px 0}
 header h1{font-size:20px;margin:0;font-weight:700}
 .icon-btn{width:44px;height:44px;border-radius:12px;background:var(--card);font-size:20px}
+.icon-btn.pill{width:auto;padding:0 12px;font-size:14px;color:var(--muted)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(90px + env(safe-area-inset-bottom));background:#26354f;padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.35;opacity:0;pointer-events:none;transition:opacity .2s;z-index:5}
+#toast.on{opacity:1}
 main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px 24px}
 .tabs{display:flex;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#0e1627;border-top:1px solid #1c2842}
 .tab{flex:1;padding:10px 4px;border-radius:12px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
@@ -103,7 +106,7 @@ h2{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.08
 <div class="app">
   <header>
     <h1 id="title">Intervals</h1>
-    <button class="icon-btn" id="soundBtn" aria-label="Toggle sound">🔊</button>
+    <div style="display:flex;gap:8px"><button class="icon-btn pill" id="mixBtn" aria-label="Audio mode"></button><button class="icon-btn" id="soundBtn" aria-label="Toggle sound">🔊</button></div>
   </header>
 
   <main>
@@ -146,6 +149,8 @@ h2{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.08
   </nav>
 </div>
 
+<div id="toast"></div>
+
 <!-- RUN OVERLAY -->
 <div id="run" data-phase="done">
   <div class="run-top">
@@ -176,28 +181,16 @@ const store = {
 const fmt = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60), r = s%60; return m + ':' + String(r).padStart(2,'0'); };
 const fmtLong = s => { s = Math.round(s); const h = Math.floor(s/3600); return h ? h+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0') : fmt(s); };
 
-/* ---------- audio ---------- */
-let actx = null, silentEl = null, soundOn = store.get('sound', true);
-function silentWav(){
-  // 1s of silence; playing it as media makes iOS ignore the ringer switch for Web Audio
-  const n = 8000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
-  const w = (o, s) => [...s].forEach((c,i) => v.setUint8(o+i, c.charCodeAt(0)));
-  w(0,'RIFF'); v.setUint32(4,36+n,true); w(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true);
-  v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true);
-  v.setUint16(34,8,true); w(36,'data'); v.setUint32(40,n,true);
-  new Uint8Array(buf, 44).fill(128);
-  return URL.createObjectURL(new Blob([buf], {type:'audio/wav'}));
-}
+/* ---------- audio ----------
+   The whole workout is pre-rendered into ONE audio track (beeps at the right times, silence between)
+   and played through an <audio> element. Audio keeps playing when the phone locks, so the beeps still
+   fire on time even though iOS suspends the page's JavaScript. */
+const SR = 11025;
+let actx = null, audioEl = null, trackUrl = null, soundOn = store.get('sound', true), mixMode = store.get('mix', true);
 function unlockAudio(){
-  try{
-    if(!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if(actx.state === 'suspended') actx.resume();
-    if(!silentEl){ silentEl = new Audio(silentWav()); silentEl.loop = true; }
-    silentEl.play().catch(()=>{});
-  }catch(e){}
+  try{ if(!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if(actx.state === 'suspended') actx.resume(); }catch(e){}
 }
-function stopSilent(){ if(silentEl) silentEl.pause(); }
-function beep(freq, dur, when=0, type='sine', vol=0.6){
+function beep(freq, dur, when=0, type='sine', vol=0.6){ // only used for the sound-toggle test beep
   if(!soundOn || !actx) return;
   const t = actx.currentTime + when, o = actx.createOscillator(), g = actx.createGain();
   o.type = type; o.frequency.value = freq;
@@ -206,16 +199,61 @@ function beep(freq, dur, when=0, type='sine', vol=0.6){
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.05);
 }
-const sfx = {
-  tick(){ beep(880, .12) },
-  work(){ beep(1320, .5, 0, 'square', .35) },
-  rest(){ beep(660, .35, 0, 'sine', .7) },
-  other(){ beep(740, .35) },
-  done(){ [0,.25,.5].forEach(d => beep(1046, .2, d, 'square', .35)); beep(1568, .7, .8, 'square', .35); }
-};
+const PHASE_BEEP = {work:[1320,.5,'square',.35], rest:[660,.35,'sine',.7]};
+function renderTrack(phases){
+  const total = phases.reduce((a, p) => a + p.d, 0);
+  const n = Math.ceil((total + 3) * SR), buf = new ArrayBuffer(44 + n), v = new DataView(buf), px = new Uint8Array(buf, 44);
+  const w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0,'RIFF'); v.setUint32(4, 36 + n, true); w(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,SR,true); v.setUint32(28,SR,true); v.setUint16(32,1,true); v.setUint16(34,8,true); w(36,'data'); v.setUint32(40,n,true);
+  px.fill(128);
+  const add = (t, f, d, type, vol) => {
+    const s0 = Math.round(t * SR), len = Math.round(d * SR);
+    for(let i = 0; i < len && s0 + i < n; i++){
+      const x = i / SR, g = Math.min(1, x / .01) * vol * Math.pow(.0001 / vol, x / d);
+      const sn = Math.sin(2 * Math.PI * f * x), wave = type === 'square' ? (sn >= 0 ? 1 : -1) : sn;
+      px[s0 + i] = Math.max(0, Math.min(255, px[s0 + i] + 120 * g * wave));
+    }
+  };
+  let S = 0;
+  phases.forEach(p => {
+    const [f, d, ty, vol] = PHASE_BEEP[p.t] || [740, .35, 'sine', .6];
+    add(S, f, d, ty, vol);
+    for(let k = 1; k <= 3; k++) if(k < p.d) add(S + p.d - k, 880, .12, 'sine', .6);
+    S += p.d;
+  });
+  [0, .25, .5].forEach(o => add(S + o, 1046, .2, 'square', .35)); add(S + .8, 1568, .7, 'square', .35);
+  return URL.createObjectURL(new Blob([buf], {type:'audio/wav'}));
+}
+function setAudioMode(){
+  // 'ambient' mixes with music from other apps (but iOS silences it with the ringer switch / screen lock);
+  // 'playback' keeps playing when locked but pauses other apps' music.
+  try{ if(navigator.audioSession) navigator.audioSession.type = mixMode ? 'ambient' : 'playback'; }catch(e){}
+}
+function startAudio(phases){
+  stopAudio(); setAudioMode();
+  try{
+    trackUrl = renderTrack(phases);
+    audioEl = new Audio(trackUrl); audioEl.muted = !soundOn; audioEl.preload = 'auto';
+    audioEl.onended = () => { try{ navigator.mediaSession.playbackState = 'none'; }catch(e){} };
+    audioEl.play().catch(()=>{});
+  }catch(e){ audioEl = null; }
+}
+function stopAudio(){
+  if(audioEl){ audioEl.pause(); audioEl.removeAttribute('src'); audioEl = null; }
+  if(trackUrl){ URL.revokeObjectURL(trackUrl); trackUrl = null; }
+}
+let toastT;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 4500); }
 function setSoundIcon(){ $('#soundBtn').textContent = soundOn ? '🔊' : '🔇'; }
-$('#soundBtn').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); setSoundIcon(); if(soundOn){ unlockAudio(); sfx.tick(); } };
-setSoundIcon();
+function setMixLabel(){ $('#mixBtn').textContent = mixMode ? '🎵 Mix' : '🔒 Solo'; }
+$('#soundBtn').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); setSoundIcon(); if(audioEl) audioEl.muted = !soundOn; if(soundOn && !audioEl){ unlockAudio(); beep(880, .12); } };
+$('#mixBtn').onclick = () => {
+  mixMode = !mixMode; store.set('mix', mixMode); setMixLabel(); setAudioMode();
+  toast(mixMode ? 'Mix: beeps play over your music. Needs the ringer switch on, and iOS may silence them while the screen is locked.'
+                : 'Solo: beeps keep playing with the screen locked, but your music is paused during the workout.');
+};
+setSoundIcon(); setMixLabel();
 
 /* ---------- wake lock ---------- */
 let wl = null, wantWake = false;
@@ -328,26 +366,61 @@ const totalOf = ph => ph.reduce((a, p) => a + p.d, 0);
 const LABEL = {warmup:'Get ready', work:'Work', rest:'Rest', setbreak:'Set break', cooldown:'Cool down'};
 
 /* ---------- run engine ---------- */
-const run = {ph:[], cum:[], total:0, startedAt:0, pausedEl:null, idx:-1, lastKey:'', lastSec:-1, timer:null, cfg:null};
+const run = {ph:[], cum:[], total:0, startedAt:0, pausedEl:null, idx:-1, lastSec:-1, timer:null, cfg:null};
 const R = {el:$('#run'), phase:$('#rPhase'), sub:$('#rSub'), time:$('#rTime'), next:$('#rNext'), bar:$('#rBar'),
   elapsed:$('#rElapsed'), left:$('#rLeft'), pause:$('#rPause')};
 
 function startRun(phases, opts={}){
   if(!phases.length) return;
-  unlockAudio(); wake();
+  unlockAudio(); wake(); startAudio(phases);
   run.ph = phases; run.cfg = opts.cfg || null; run.cum = []; let acc = 0;
   phases.forEach(p => { acc += p.d * 1000; run.cum.push(acc); });
-  run.total = acc; run.startedAt = performance.now(); run.pausedEl = null; run.idx = -1; run.lastKey = ''; run.lastSec = -1;
+  run.total = acc; run.startedAt = Date.now(); run.pausedEl = null; run.idx = -1; run.lastSec = -1;
   R.el.classList.add('on'); R.pause.textContent = 'Pause';
+  setupMediaSession();
   clearInterval(run.timer); run.timer = setInterval(tick, 100); tick();
 }
-function elapsed(){ return run.pausedEl !== null ? run.pausedEl : performance.now() - run.startedAt; }
+function elapsed(){ return run.pausedEl !== null ? run.pausedEl : Date.now() - run.startedAt; }
+function syncAudio(force){
+  if(!audioEl || run.pausedEl !== null || run.idx < 0) return;
+  const t = elapsed() / 1000;
+  if(force || Math.abs(audioEl.currentTime - t) > .4) try{ audioEl.currentTime = t; }catch(e){}
+  if(audioEl.paused && !audioEl.ended) audioEl.play().catch(()=>{});
+}
 function seek(ms){
   ms = Math.max(0, ms);
-  if(run.pausedEl !== null) run.pausedEl = ms; else run.startedAt = performance.now() - ms;
+  if(run.pausedEl !== null) run.pausedEl = ms; else run.startedAt = Date.now() - ms;
+  if(audioEl) try{ audioEl.currentTime = ms / 1000; }catch(e){}
   tick();
 }
 function phaseStart(i){ return i === 0 ? 0 : run.cum[i-1]; }
+function pauseRun(){
+  if(run.idx < 0 || run.pausedEl !== null) return;
+  run.pausedEl = elapsed(); if(audioEl) audioEl.pause(); R.pause.textContent = 'Resume';
+  try{ navigator.mediaSession.playbackState = 'paused'; }catch(e){}
+}
+function resumeRun(){
+  if(run.idx < 0 || run.pausedEl === null) return;
+  run.startedAt = Date.now() - run.pausedEl; run.pausedEl = null; R.pause.textContent = 'Pause';
+  syncAudio(true); try{ navigator.mediaSession.playbackState = 'playing'; }catch(e){}
+}
+function skipNext(){ if(run.idx >= 0) seek(run.cum[run.idx] + 1); }
+function skipPrev(){
+  if(run.idx < 0) return;
+  const start = phaseStart(run.idx);
+  seek(elapsed() - start > 2000 || run.idx === 0 ? start : phaseStart(run.idx - 1));
+}
+function setupMediaSession(){
+  if(!('mediaSession' in navigator)) return;
+  const h = (a, f) => { try{ navigator.mediaSession.setActionHandler(a, f); }catch(e){} };
+  h('play', resumeRun); h('pause', pauseRun); h('nexttrack', skipNext); h('previoustrack', skipPrev); h('stop', closeRun);
+  navigator.mediaSession.playbackState = 'playing';
+}
+function updateMediaMeta(p){
+  if(!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  try{ navigator.mediaSession.metadata = new MediaMetadata({title:`${LABEL[p.t]} · ${fmt(p.d)}`, artist:R.sub.textContent || 'Workout Timer', album:'Workout Timer',
+    artwork:[{src:'icon-512.png', sizes:'512x512', type:'image/png'}]}); }catch(e){}
+}
 
 function tick(){
   const el = elapsed();
@@ -356,7 +429,7 @@ function tick(){
   const p = run.ph[i], end = run.cum[i], remMs = end - el, rem = Math.ceil(remMs / 1000);
 
   if(i !== run.idx){
-    run.idx = i; run.lastKey = '';
+    run.idx = i;
     R.el.dataset.phase = p.t;
     R.phase.textContent = LABEL[p.t];
     const single = run.cfg && run.cfg.rounds === 1 && run.cfg.sets === 1;
@@ -364,41 +437,33 @@ function tick(){
       : p.t === 'setbreak' ? `Set ${p.s} of ${run.cfg.sets} done` : '';
     const nx = run.ph[i+1];
     R.next.textContent = nx ? `Next: ${LABEL[nx.t]} · ${fmt(nx.d)}` : 'Last one!';
-    (sfx[p.t] || sfx.other)();
     R.el.classList.remove('flash'); void R.el.offsetWidth; R.el.classList.add('flash');
+    updateMediaMeta(p);
   }
-  if(rem !== run.lastSec){ run.lastSec = rem; R.time.textContent = fmt(rem); }
-  if(rem <= 3 && rem >= 1 && rem < p.d){
-    const key = i + ':' + rem;
-    if(key !== run.lastKey){ run.lastKey = key; sfx.tick(); }
-  }
+  if(rem !== run.lastSec){ run.lastSec = rem; R.time.textContent = fmt(rem); syncAudio(false); }
   R.bar.style.width = (el / run.total * 100) + '%';
   R.elapsed.textContent = fmtLong(el / 1000) + ' elapsed';
   R.left.textContent = fmtLong(Math.ceil((run.total - el) / 1000)) + ' left';
 }
 function finishRun(){
-  clearInterval(run.timer); stopSilentLater();
+  clearInterval(run.timer);
   R.el.dataset.phase = 'done'; R.phase.textContent = 'Done 💪'; R.sub.textContent = `${fmtLong(run.total/1000)} total`;
   R.time.textContent = '✓'; R.next.textContent = ''; R.bar.style.width = '100%'; R.left.textContent = '';
   R.pause.textContent = 'Close'; run.pausedEl = run.total; run.idx = -2;
-  sfx.done(); unwake();
+  unwake(); // the finish jingle is already in the audio track and keeps playing
 }
-function stopSilentLater(){ setTimeout(stopSilent, 2500); }
 function closeRun(){
-  clearInterval(run.timer); R.el.classList.remove('on'); unwake(); stopSilent(); run.idx = -1;
+  clearInterval(run.timer); R.el.classList.remove('on'); unwake(); stopAudio(); run.idx = -1;
+  try{ navigator.mediaSession.playbackState = 'none'; }catch(e){}
 }
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && run.idx >= 0){ tick(); syncAudio(false); } });
 R.pause.onclick = () => {
   if(run.idx === -2){ closeRun(); return; }
-  if(run.pausedEl === null){ run.pausedEl = performance.now() - run.startedAt; R.pause.textContent = 'Resume'; }
-  else { run.startedAt = performance.now() - run.pausedEl; run.pausedEl = null; R.pause.textContent = 'Pause'; unlockAudio(); }
+  run.pausedEl === null ? pauseRun() : resumeRun();
 };
 $('#rStop').onclick = () => { if(run.idx === -2 || confirm('Stop this workout?')) closeRun(); };
-$('#rNextBtn').onclick = () => { if(run.idx >= 0) seek(run.cum[run.idx] + 1); };
-$('#rPrev').onclick = () => {
-  if(run.idx < 0) return;
-  const start = phaseStart(run.idx);
-  seek(elapsed() - start > 2000 || run.idx === 0 ? start : phaseStart(run.idx - 1));
-};
+$('#rNextBtn').onclick = skipNext;
+$('#rPrev').onclick = skipPrev;
 
 $('#startInt').onclick = () => { store.set('cfg', cfg); startRun(buildPhases(cfg), {cfg:{...cfg}}); };
 
@@ -414,7 +479,7 @@ $('#startCustom').onclick = () => startRun([{t:'rest', d:customSec, r:1, s:1}], 
 
 /* ---------- stopwatch ---------- */
 const sw = {running:false, base:0, startedAt:0, laps:[], raf:0};
-const swEl = () => sw.running ? sw.base + performance.now() - sw.startedAt : sw.base;
+const swEl = () => sw.running ? sw.base + Date.now() - sw.startedAt : sw.base;
 function swRender(){
   const ms = swEl(), s = Math.floor(ms/1000), t = Math.floor(ms % 1000 / 100);
   $('#swTime').innerHTML = `${fmtLong(s)}<small>.${t}</small>`;
@@ -432,7 +497,7 @@ function swButtons(){
 }
 $('#swMain').onclick = () => {
   if(sw.running){ sw.base = swEl(); sw.running = false; cancelAnimationFrame(sw.raf); unwake(); swRender(); }
-  else { sw.startedAt = performance.now(); sw.running = true; wake(); swRender(); }
+  else { sw.startedAt = Date.now(); sw.running = true; wake(); swRender(); }
   swButtons();
 };
 $('#swLap').onclick = () => {

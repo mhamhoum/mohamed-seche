@@ -1,4 +1,4 @@
-const CACHE = 'timer-v1';
+const CACHE = 'timer-v2';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
